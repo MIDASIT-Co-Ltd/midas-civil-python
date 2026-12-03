@@ -9,7 +9,7 @@ from colorama import Fore,Style
 from typing import Literal
 from ._material import Material
 from ._section import Section
-_meshType = Literal['Quad','Tri']
+_meshType = Literal['Quad','Tri','SS_T','SS_Q','SS_T+Q']
 _extrudeInp = Literal['XYZ','NODE_ID']
 _order = Literal['ID','XYZ','XZY','YXZ','YZX','ZXY','ZYX']
 
@@ -27,9 +27,9 @@ def _cell(point): #SIZE OF GRID - string format
     # return str(f"{int(point.X//size)},{int(point.Y//size)},{int(point.Z//size)}")
     return str(f"{int(point[0])},{int(point[1])},{int(point[2])}")
 
-def _createSurface(points,mSize,tagID):
+def _createSurface(points,mSize,tagID,bDivide=True):
     import gmsh
-    final_points, num_points = _dividePoints(points,mSize)
+    final_points, num_points = _dividePoints(points,mSize,bDivide=bDivide)
     
     point_tags = []
     for pt in final_points:
@@ -46,22 +46,25 @@ def _createSurface(points,mSize,tagID):
     gmsh.model.occ.synchronize()
     return surface
 
-def _dividePoints(points,mSize):
+def _dividePoints(points,mSize,bDivide):
     num_points = len(points)
     finer_points = [[points[0]]]
+    if bDivide:
+        for q in range(num_points):
+            s_node = points[q]
+            e_node = points[(q+1)% num_points]
 
-    for q in range(num_points):
-        s_node = points[q]
-        e_node = points[(q+1)% num_points]
+            dist_node = hypot(e_node[0]-s_node[0],e_node[1]-s_node[1],e_node[2]-s_node[2])
+            n_div = max(int(dist_node//mSize),1)
 
-        dist_node = hypot(e_node[0]-s_node[0],e_node[1]-s_node[1],e_node[2]-s_node[2])
-        n_div = max(int(dist_node//mSize),1)
+            int_nodes = np.linspace(s_node,e_node,n_div+1)
+            finer_points.append(int_nodes[1:])
+            # print(int_nodes)
 
-        int_nodes = np.linspace(s_node,e_node,n_div+1)
-        finer_points.append(int_nodes[1:])
-        # print(int_nodes)
+        final_points = sFlatten(finer_points)[:-1]
+    else:
+        final_points = points
 
-    final_points = sFlatten(finer_points)[:-1]
     num_points = len(final_points)
 
     return final_points,num_points
@@ -1065,62 +1068,89 @@ class Element():
             _ADD_ELEM(self)
 
         @staticmethod
-        def fromPoints(points: list, meshSize:float=1.0,meshType:_meshType='Tri', innerPoints:list=None,stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None): #CHANGE TO TUPLE
+        def fromPoints(points: list, meshSize:float=1.0,meshType:_meshType='Tri', innerPoints:list=None,stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None , imprintPoints=[]): #CHANGE TO TUPLE
             # INPUTS POINTS and create a triangular/quad meshing with given mesh size  |  If meshSize = 0 , half of shortest length will be taken as mesh size
             id_new = None
             bHole = False
+            _divideSurface = False if meshType in ('SS_Q','Quad')  else True
             import gmsh
             gmsh.initialize(["-no_sig_handler", "-nopopup"],interruptible=False)
             gmsh.option.setNumber("General.Terminal", 0)
 
-            surface_Main = _createSurface(points,meshSize,1)
+            surface_Main = _createSurface(points,meshSize,1,_divideSurface)
             if innerPoints: 
                 bHole = True
                 if not isinstance(innerPoints[0][0],(int,float)):
                     # MULTIPLE HOLE
                     _holes_tag = []
                     for i,holePTs in enumerate(innerPoints):
-                        surface_Hole = _createSurface(holePTs,meshSize,2)
-                        surface_Final = gmsh.model.occ.cut([(2,1)], [(2,2)], removeObject=True, removeTool=True)
+                        surface_Hole = _createSurface(holePTs,meshSize,2,_divideSurface)
+                        surface_Final = gmsh.model.occ.cut([(2,1)], [(2,2)], removeObject=True, removeTool=True,)
                 
                 else:
                     # SINGLE HOLE
-                    surface_Hole = _createSurface(innerPoints,meshSize,2)
-                    surface_Final = gmsh.model.occ.cut([(2,1)], [(2,2)], removeObject=True, removeTool=True)
-                
-
+                    surface_Hole = _createSurface(innerPoints,meshSize,2,_divideSurface)
+                    surface_Final = gmsh.model.occ.cut([(2,1)], [(2,2)], removeObject=True, removeTool=True,)
 
             gmsh.model.occ.synchronize()
 
-            if meshType == 'Quad':
-                if not bHole:
-                    gmsh.option.setNumber("Mesh.Algorithm", 11)      # WITHOUT HOLE
-                    gmsh.option.setNumber("Mesh.MeshSizeMin", 4*meshSize)
-                
+            # MESHING STARTS ----------------------------
+
+            #  --- GMSH MESHING LOGIC ----------------------------
+            if meshType in ('Tri','Quad'):  # GMSH meshing options
+
+                if meshType == 'Quad':
+                    if not bHole:
+                        gmsh.option.setNumber("Mesh.Algorithm", 11)      # WITHOUT HOLE
+                        gmsh.option.setNumber("Mesh.MeshSizeMin", 1*meshSize)
+                    
+                    else:
+                        gmsh.option.setNumber("Mesh.Algorithm", 8)      # WITH HOLE
+                        # gmsh.option.setNumber("Mesh.RecombinationAlgorithm", 2)
+                        gmsh.option.setNumber("Mesh.RecombineAll", 1)
+                        gmsh.option.setNumber("Mesh.MeshSizeMin", 1*meshSize)
                 else:
-                    gmsh.option.setNumber("Mesh.Algorithm", 8)      # WITH HOLE
-                    # gmsh.option.setNumber("Mesh.RecombinationAlgorithm", 2)
-                    gmsh.option.setNumber("Mesh.RecombineAll", 1)
-                    gmsh.option.setNumber("Mesh.MeshSizeMin", 4*meshSize)
-            else:
-                gmsh.option.setNumber("Mesh.Algorithm", 1) 
-                gmsh.option.setNumber("Mesh.MeshSizeMin", 1.5*meshSize)
+                    gmsh.option.setNumber("Mesh.Algorithm", 1) 
+                    gmsh.option.setNumber("Mesh.MeshSizeMin", 1.5*meshSize)
 
+                
+                gmsh.option.setNumber("Mesh.Smoothing", 3)
+                gmsh.model.mesh.generate(2)
+                # gmsh.fltk.run()
+
+                _, node_coords, _ = gmsh.model.mesh.getNodes()
+                nodes = np.array(node_coords).reshape(-1, 3)  # (N, 3) array
+
+                _, _, elemNodeTags = gmsh.model.mesh.getElements(2)
+                
+                if meshType == 'Quad':
+                    if len(elemNodeTags)==2:
+                        elemNODE_T = np.array(elemNodeTags[0],).reshape(-1, 3) 
+                        elemNODE_Q = np.array(elemNodeTags[1]).reshape(-1, 4) 
+                        elemNODE = elemNODE_T.tolist() + elemNODE_Q.tolist()
+                    else:
+                        elemNODE = np.array(elemNodeTags).reshape(-1, 4) 
+                else:
+                    elemNODE = np.array(elemNodeTags).reshape(-1, 3) 
+
+                
+
+            else:
+                from ._utilsFunc._ssMesher import mesh_surface, extract_mesh
+                if meshType == 'SS_Q':
+                    res = mesh_surface(surface_tag=1, size=meshSize, elem_type="quad", points=imprintPoints)   # "tri" | "quad" | "triquad"
+                elif meshType == 'SS_T+Q':
+                    res = mesh_surface(surface_tag=1, size=meshSize, elem_type="triquad", points=imprintPoints)   # "tri" | "quad" | "triquad"
+                else:
+                    res = mesh_surface(surface_tag=1, size=meshSize, elem_type="tri", points=imprintPoints)   # "tri" | "quad" | "triquad"
+
+
+                _ , nodes, elemNODE = extract_mesh(res)            # start_id=0 for 0-based, use_gmsh_tags=True for gmsh tags
+
+
+            # MESHING DONE ------------------------
             
-            gmsh.option.setNumber("Mesh.Smoothing", 3)
-            gmsh.model.mesh.generate(2)
-
-            _, node_coords, _ = gmsh.model.mesh.getNodes()
-            nodes = np.array(node_coords).reshape(-1, 3)  # (N, 3) array
-
-            _, _, elemNodeTags = gmsh.model.mesh.getElements(2)
-            if meshType == 'Quad':
-                elemNODE = np.array(elemNodeTags).reshape(-1, 4) 
-            else:
-                elemNODE = np.array(elemNodeTags).reshape(-1, 3) 
-
-            # gmsh.fltk.run()
-            gmsh.finalize()
+            gmsh.finalize()     # Finalise and close GMSH
             
             nID_list = []
             for nd in nodes:

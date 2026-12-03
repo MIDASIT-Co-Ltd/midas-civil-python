@@ -276,7 +276,7 @@ class utils:
             z_interp = interp1d(self.CUMLENGTH,self.Z_FINE,fill_value='extrapolate')(distance)
 
 
-            return x_interp , y_interp , z_interp
+            return float(x_interp) , float(y_interp) , float(z_interp)
         
         def getSlope(self,distance):
             'Returns theta in radians (-pi/2  to pi/2)'

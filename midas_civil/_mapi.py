@@ -398,7 +398,10 @@ class MAPI_BASEURL:
                 "MAPI-Key": mapi_key
             }
             try:
-                response = _sumit_req.get(url=url, headers=headers, timeout=(5, 15))
+                if NX.OFFLINE: 
+                    return None
+                else:
+                    response = _sumit_req.get(url=url, headers=headers, timeout=(5, 15))
             except requests.exceptions.RequestException:
                 continue        # server not reachable -> try the next one
             if response.status_code == 200:

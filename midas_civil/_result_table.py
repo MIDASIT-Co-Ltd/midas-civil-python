@@ -43,6 +43,10 @@ _nodalResults = Literal['REAC_G_FX','REAC_G_FY','REAC_G_FZ','REAC_G_MX','REAC_G_
                         'REAC_L_Fx','REAC_L_Fy','REAC_L_Fz','REAC_L_Mx','REAC_L_My','REAC_L_Mz','REAC_L_Mb',
                         'DISP_G_DX','DISP_G_DY','DISP_G_DZ','DISP_G_RX','DISP_G_RY','DISP_G_RZ',
                         'DISP_L_Dx','DISP_L_Dy','DISP_L_Dz','DISP_L_Rx','DISP_L_Ry','DISP_L_Rz',]
+_elemResults = Literal['REAC_G_FX','REAC_G_FY','REAC_G_FZ','REAC_G_MX','REAC_G_MY','REAC_G_MZ','REAC_G_Mb',
+                        'REAC_L_Fx','REAC_L_Fy','REAC_L_Fz','REAC_L_Mx','REAC_L_My','REAC_L_Mz','REAC_L_Mb',
+                        'DISP_G_DX','DISP_G_DY','DISP_G_DZ','DISP_G_RX','DISP_G_RY','DISP_G_RZ',
+                        'DISP_L_Dx','DISP_L_Dy','DISP_L_Dz','DISP_L_Rx','DISP_L_Ry','DISP_L_Rz',]
 
 def _tableWarn(msg):
     """Problem while reading a result table: printed when output is enabled and remembered for _emptyDF."""
@@ -2574,3 +2578,27 @@ class Result :
 
         TableOptions.BACKEND=__initial_backend
         return data
+
+
+    # @staticmethod
+    # def atElem(elemID:int, loadcase:str, result:_elemResults='BEAM_FORCE',cs_stage=[]):
+    #     __initial_backend = str(TableOptions.BACKEND)
+    #     TableOptions.BACKEND='JSON'
+    #     data=0
+    #     _isGlobalType = 'Local' if result[5]=='L' else 'Global'
+    #     _comp = result[-2:]
+
+    #     try:
+    #         if result.startswith('REAC'):
+                
+    #             resp = Result.TABLE.Reaction(keys=[nodeID],loadcase=[loadcase],components=[_comp],cs_stage=cs_stage,type=_isGlobalType)
+
+    #         elif result.startswith('DISP'):
+    #             resp = Result.TABLE.Displacement(keys=[nodeID],loadcase=[loadcase],components=[_comp],cs_stage=cs_stage,type=_isGlobalType)
+
+    #         data = float(list(resp.values())[-1][0])
+
+    #     except: pass
+
+    #     TableOptions.BACKEND=__initial_backend
+    #     return data

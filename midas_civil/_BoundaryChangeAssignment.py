@@ -291,3 +291,32 @@ minimal_assignment = BoundaryChangeAssignment(
     vBOUNDARY=[["L1", "BG2"]]
 )
 """
+
+
+# class BCA_Define:
+#     data = []
+#     _maxID = 0
+
+#     def __init__(self,name:str,BGroups:list[str],id:int=None):
+#         if id is None:
+#             BCA_Define._maxID = BCA_Define._maxID+1
+#             id = BCA_Define._maxID
+
+#         self.ID = id
+#         self.NAME = name
+#         self.GROUPS = BGroups
+        
+#         BCA_Define._maxID = max(BCA_Define._maxID,id)
+
+#         BCA_Define.data.append(self)
+
+# from typing import Literal
+
+# _bndType = Literal["SECF","ESSF","EWSF","PSSF","WSSF","CONS","NSPR","GSPR","SSPS","ELNK","RIGD","NLNK","CGLP","FRLS","OFFS","PRLS","MCON"]
+# _analType = Literal["ST","MV","SM","EIGV", "RS","LTH","NLTH","PO"]
+
+
+# class BCA_Assign:
+#     _boundaryType = set()
+#     def __init__(self,analType,lcName,BCName,boundaryType):
+#         pass
