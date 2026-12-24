@@ -12,6 +12,7 @@ from ._section import Section
 _meshType = Literal['Quad','Tri','SS_T','SS_Q','SS_T+Q']
 _extrudeInp = Literal['XYZ','NODE_ID']
 _order = Literal['ID','XYZ','XZY','YXZ','YZX','ZXY','ZYX']
+_elmDivide1D = Literal['N_Div','Distance','Ratio','M_Size']
 
 
 _location2Index = {
@@ -26,6 +27,32 @@ _location2Index = {
 def _cell(point): #SIZE OF GRID - string format
     # return str(f"{int(point.X//size)},{int(point.Y//size)},{int(point.Z//size)}")
     return str(f"{int(point[0])},{int(point[1])},{int(point[2])}")
+
+
+def line_intersection_ts(A, B):
+    tol=1e-12
+    p1, p2 = np.asarray(A[0], float), np.asarray(A[1], float)
+    p3, p4 = np.asarray(B[0], float), np.asarray(B[1], float)
+
+    d1, d2, w = p2 - p1, p4 - p3, p3 - p1
+    eps = tol * max(1.0, np.abs([p1, p2, p3, p4]).max())
+
+    n = np.cross(d1, d2)
+    n2 = n @ n
+
+    # parallel (or zero-length) segments: ignore
+    if n2 < tol**2 * (d1 @ d1) * (d2 @ d2) or n2 == 0.0:
+        return None
+
+    # skew lines
+    if abs(w @ n) / np.sqrt(n2) > eps:
+        return None
+
+    t = np.cross(w, d2) @ n / n2
+    s = np.cross(w, d1) @ n / n2
+    if -tol <= t <= 1 + tol and -tol <= s <= 1 + tol:
+        return t, s
+    return None
 
 def _createSurface(points,mSize,tagID,bDivide=True):
     import gmsh
@@ -55,11 +82,10 @@ def _dividePoints(points,mSize,bDivide):
             e_node = points[(q+1)% num_points]
 
             dist_node = hypot(e_node[0]-s_node[0],e_node[1]-s_node[1],e_node[2]-s_node[2])
-            n_div = max(int(dist_node//mSize),1)
+            n_div = max(int(round(dist_node/mSize)),1)
 
             int_nodes = np.linspace(s_node,e_node,n_div+1)
             finer_points.append(int_nodes[1:])
-            # print(int_nodes)
 
         final_points = sFlatten(finer_points)[:-1]
     else:
@@ -172,14 +198,69 @@ def _interpolateAlignment(pointsArray,n_seg=10,deg=1,mSize=0,includePoint:bool=T
     interp_x, interp_y , interp_z = splev(new_u, tck)
 
 
-    align_fine_points  = [ [round(x,6), round(y,6), round(z,6)] for x, y, z in zip(interp_x, interp_y , interp_z) ]
+    align_fine_points  = [ [round(x,9), round(y,9), round(z,9)] for x, y, z in zip(interp_x, interp_y , interp_z) ]
 
     return align_fine_points
 
 
+def _interpolateAlignmentBySpan(pointsArray, n_seg=2, deg=3, mSize=0, div_axis="L",) -> list:
+    """
+    Smooth spline through all points, then divide EACH span (point i -> point i+1)
+    separately, so every input point is kept exactly.
+
+    pointsArray : [(x, y), ...] or [(x, y, z), ...]
+    n_seg       : segments per span (used when mSize == 0)
+    deg         : spline degree (clamped to 1 .. len(points)-1)
+    mSize       : target segment size; if > 0, each span gets ceil(span_length / mSize) segments
+    div_axis    : "L" equal arc length, "X"/"Y"/"Z" equal steps along that axis
+    n_fine      : dense samples per span used to measure length / invert the axis
+    Returns     : [[x, y, z], ...]
+    """
+    from scipy.interpolate import splev, splprep
+    import math
+
+    n_fine=1000
+
+    pts = np.asarray(pointsArray, dtype=float)
+    if pts.shape[1] == 2:                                   # allow 2D input
+        pts = np.column_stack([pts, np.zeros(len(pts))])
+    x_p, y_p, z_p = pts[:, 0], pts[:, 1], pts[:, 2]
+
+    deg = max(1, min(deg, len(pts) - 1))
+    tck, u = splprep([x_p, y_p, z_p], s=0, k=deg)           # u[i] = parameter of input point i
+
+    axis = {"X": 0, "Y": 1, "Z": 2}.get(div_axis.upper())
+    out_u = [u[0]]
+
+    for i in range(len(u) - 1):
+        u0, u1 = u[i], u[i + 1]
+        u_f = np.linspace(u0, u1, n_fine + 1)               # dense samples inside this span only
+        P = np.array(splev(u_f, tck))                       # shape (3, n_fine+1)
+
+        seg_len = np.sqrt((np.diff(P, axis=1) ** 2).sum(axis=0))
+        cum_l = np.insert(np.cumsum(seg_len), 0, 0.0)
+        span_l = cum_l[-1]
+
+        n = math.ceil(span_l / mSize) if mSize > 0 else n_seg
+        n = max(1, n)
+
+        if axis is None:                                    # equal arc length
+            target, ref = np.linspace(0.0, span_l, n + 1), cum_l
+        else:                                               # equal coordinate steps
+            ref = P[axis]
+            target = np.linspace(ref[0], ref[-1], n + 1)
+            if ref[-1] < ref[0]:                            # np.interp needs increasing x
+                ref, u_f, target = ref[::-1], u_f[::-1], target
+        u_span = np.interp(target, ref, u_f)
+        u_span[0], u_span[-1] = u0, u1                      # snap ends to the exact input points
+        out_u.extend(u_span[1:])
+
+    xs, ys, zs = splev(out_u, tck)
+    return [[round(float(a), 9), round(float(b), 9), round(float(c), 9)] for a, b, c in zip(xs, ys, zs)]
+
 
 def _nodeDIST(a:Node,b:Node):
-    return round(hypot((a.X-b.X),(a.Y-b.Y),(a.Z-b.Z)),6)
+    return round(hypot((a.X-b.X),(a.Y-b.Y),(a.Z-b.Z)),9)
 
 def _nodeAngleVector(b:Node,a:Node):
 
@@ -547,6 +628,170 @@ class Element():
         # _curve.curves = []
         # _quadShape.shapes = []
 
+    # ----------  ELEMENT RELATED OPERATION  ---------------
+    @staticmethod
+    def divide_1D(elmID,div_type:_elmDivide1D='N_Div',div_input=2,group=None):
+        '''
+        div_type = 'N_Div','Distance','Ratio'
+        div_input = int if N_Div , float if M_Size , list if Distance or Ratio ,
+        '''
+        #
+        # 
+        elmObj = elemByID(elmID)
+        _dividedElems = []
+        # print("DIVIDE RATIO - ",div_input)
+
+
+        # Finding structure groups
+        elm_strGroups = []
+        for gp in Group.Structure.Groups:
+            if elmID in gp.ELIST:
+                elm_strGroups.append(gp.NAME)
+        if group is not None:
+            if isinstance(group,str):
+                elm_strGroups.append(group)
+            if isinstance(group,(list,tuple,set)):
+                for gp in group:
+                    elm_strGroups.append(gp)
+
+
+        start_loc = nodeByID(elmObj.NODE[0]).LOC
+        end_loc = nodeByID(elmObj.NODE[1]).LOC
+        elm_mat = elmObj.MATL
+        elm_sect = elmObj.SECT
+        elm_angle = elmObj.ANGLE
+        elm_type = elmObj.TYPE
+        elm_localX = elmObj.LOCALX
+        elm_length = elmObj.LENGTH
+        s_locc = np.array(start_loc) 
+        unit_vec = np.array(elm_localX)
+
+
+        
+        
+
+        if div_type == 'Ratio':
+            div_input = [ratio*elm_length for ratio in div_input if ratio not in (0, 1)]
+            div_type = 'Distance'
+            # print("ELEM LEN - ",elm_length)
+            # print("DIVIDE LENGTH - ",div_input)
+            
+
+        if div_type == 'M_Size':
+            div_input = round(elm_length/div_input)
+            div_type = 'N_Div'
+
+
+        # Create nodes and then elements
+        if div_type == 'N_Div':
+            
+            div_input = max(int(div_input),1)
+            nodes = Node.SE(start_loc,end_loc,div_input,group=elm_strGroups)   # list of node objects
+
+        elif div_type == 'Distance':
+            
+            distance = []
+
+            for dist in div_input:
+                if dist < 0: dist = elm_length+dist
+                distance.append(round(dist,8))
+
+            distance = sorted(set(distance))
+            distance = [x for x in distance if x not in (0, round(elm_length,8))]
+            # print(div_input)
+            # print(distance)
+            # print("-- -- "*5)
+
+            if distance == [] :
+                return [elmObj]
+
+            if distance[-1] > elm_length or distance[0] < 0:
+                print("Error: Distance input is incorrect. It is more than element length")
+                return [elmObj]
+
+            nodes = [Node(*(s_locc+unit_vec*dist),group=elm_strGroups) for dist in distance]
+            nodes.insert(0,nodeByID(elmObj.NODE[0]))
+            nodes.append(nodeByID(elmObj.NODE[-1]))
+                
+
+    
+
+        # Delete Current element            
+        Element._deleteElem(elmID)        
+              
+        if elm_type == 'BEAM':
+            _dividedElems.append(Element.Beam(nodes[0].ID,nodes[1].ID,elm_mat,elm_sect,elm_angle,elm_strGroups,elmID))
+            for i in range(len(nodes)-2):
+                _dividedElems.append(Element.Beam(nodes[i+1].ID,nodes[i+2].ID,elm_mat,elm_sect,elm_angle,elm_strGroups))
+
+        elif elm_type == 'TRUSS':
+            _dividedElems.append(Element.Truss(nodes[0].ID,nodes[1].ID,elm_mat,elm_sect,elm_angle,elm_strGroups,elmID))
+            for i in range(len(nodes)-2):
+                _dividedElems.append(Element.Truss(nodes[i+1].ID,nodes[i+2].ID,elm_mat,elm_sect,elm_angle,elm_strGroups))
+
+        else:
+            print("Only Beam and Truss are supported right now.")
+            return False
+        
+        return _dividedElems
+
+
+    @staticmethod
+    def translate(elmID):
+        pass
+
+    @staticmethod
+    def intersect_1D(elmIDs,nodeGroup=None):
+        elm_div_ratio = {}
+        n_elems = len(elmIDs)
+
+
+        for i in range(n_elems):
+            elm_div_ratio[elmIDs[i]] = []
+
+        for i in range(n_elems-1):
+            for j in range(n_elems-1-i):
+                # print(f"{elmIDs[i]} --> {elmIDs[i+j+1]}")
+                elem_1 = elemByID(elmIDs[i])
+                elem_2 = elemByID(elmIDs[i+j+1])
+
+
+                line_1 = (nodeByID(elem_1.NODE[0]).LOC,nodeByID(elem_1.NODE[1]).LOC)
+                line_2 = (nodeByID(elem_2.NODE[0]).LOC,nodeByID(elem_2.NODE[1]).LOC)
+
+                res_int = line_intersection_ts(line_1,line_2)
+
+                if res_int is None:
+                    res_int = None,None
+
+                t,s = res_int
+
+                if t is not None: elm_div_ratio[elem_1.ID].append(t)
+                if s is not None: elm_div_ratio[elem_2.ID].append(s)
+
+                
+
+        # print(elm_div_ratio)
+        output_elms = []
+        divided_nIDs = []
+        for elmID,dist_rat in elm_div_ratio.items():
+            if dist_rat != []:
+                _tempElems = Element.divide_1D(elmID,'Ratio',dist_rat)
+                for i in range(len(_tempElems)-1):
+                    divided_nIDs.append(_tempElems[i].NODE[1])
+                output_elms.append(_tempElems)
+
+
+        nID_intersect = list(set(divided_nIDs))
+        if nodeGroup is not None:
+            if isinstance(nodeGroup, list):
+                for gpName in nodeGroup:
+                    _add_node_2_stGroup(nID_intersect,gpName)
+            elif isinstance(nodeGroup, str):
+                _add_node_2_stGroup(nID_intersect,nodeGroup)
+  
+        return output_elms
+    
     # --- Element Type Subclasses ---
     class Wall(_common):
         def __init__(self, nodes: list, stype: int = 2, wtype:int = 0, wID:int = 1,mat: int = 1, sect: int = 1, group = "" , id: int = None):
@@ -643,15 +888,15 @@ class Element():
             self.LENGTH = _nodeDIST(_n1,_n2)
             self.CENTER = np.average([_n1.LOC,_n2.LOC],0)
             _dirVect = np.subtract(_n2.LOC,_n1.LOC)
-            self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),4)
+            self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),9)
             _tempZ = (0.00001,0,1)
             _LOCALY = np.cross(_tempZ,self.LOCALX)
             _ROTLY = _rotatePT(_LOCALY,self.LOCALX,angle)
 
-            self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),4)
+            self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),9)
 
             _LOCALZ = np.cross(self.LOCALX, self.LOCALY)
-            self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),4)
+            self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),9)
 
             if bLocalAxis:
                 _tempAngle = _nodeAngleVector(_n1,_n2)
@@ -917,15 +1162,15 @@ class Element():
             self.LENGTH = _nodeDIST(_n1,_n2)
             self.CENTER = np.average([_n1.LOC,_n2.LOC],0)
             _dirVect = np.subtract(_n2.LOC,_n1.LOC)
-            self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),4)
+            self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),9)
             _tempZ = (0.00001,0,1)
             _LOCALY = np.cross(_tempZ,self.LOCALX)
             _ROTLY = _rotatePT(_LOCALY,self.LOCALX,angle)
 
-            self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),4)
+            self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),9)
 
             _LOCALZ = np.cross(self.LOCALX, self.LOCALY)
-            self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),4)
+            self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),9)
 
             Element.lastLoc = (_n2.X,_n2.Y,_n2.Z)
             _ADD_ELEM(self)
@@ -1023,12 +1268,12 @@ class Element():
                 self.AREA,self.NORMAL = _triangleAREA(_n1,_n2,_n3)
 
                 # NEW CODE FOR LOCAL AXIS OF PLATES
-                self.LOCALZ = np.round(self.NORMAL,4)
+                self.LOCALZ = np.round(self.NORMAL,9)
 
                 _dirVect = np.subtract(_n2.LOC,_n1.LOC)
                 _LOCALX = _dirVect/(np.linalg.norm(_dirVect))
-                self.LOCALX = np.round(_rotatePT(_LOCALX,self.LOCALZ,angle),4)
-                self.LOCALY = np.round(np.cross(self.LOCALZ , self.LOCALX),4)
+                self.LOCALX = np.round(_rotatePT(_LOCALX,self.LOCALZ,angle),9)
+                self.LOCALY = np.round(np.cross(self.LOCALZ , self.LOCALX),9)
 
             elif len(uniq_nodes)==4:
                 self.NODE = uniq_nodes
@@ -1051,7 +1296,7 @@ class Element():
                     self.NODE = [uniq_nodes[0],uniq_nodes[1],uniq_nodes[3],uniq_nodes[2]]
 
                 self.AREA = a1+a2
-                self.NORMAL = np.round((n1+n2)/np.linalg.norm((n1+n2+0.000001)),4)
+                self.NORMAL = np.round((n1+n2)/np.linalg.norm((n1+n2+0.000001)),9)
                 self.CENTER = np.average([_n1.LOC,_n2.LOC,_n3.LOC,_n4.LOC],0)
 
                 # NEW CODE FOR LOCAL AXIS OF PLATES
@@ -1059,9 +1304,9 @@ class Element():
 
                 _dirVect1 = np.subtract(_n2.LOC,_n1.LOC)
                 _dirVect2 = np.subtract(_n3.LOC,_n4.LOC)
-                _LOCALX = np.round((_dirVect1+_dirVect2)/np.linalg.norm((_dirVect1+_dirVect2)),4)
-                self.LOCALX = np.round(_rotatePT(_LOCALX,self.LOCALZ,angle),4)
-                self.LOCALY = np.round(np.cross(self.LOCALZ , self.LOCALX),4)
+                _LOCALX = np.round((_dirVect1+_dirVect2)/np.linalg.norm((_dirVect1+_dirVect2)),9)
+                self.LOCALX = np.round(_rotatePT(_LOCALX,self.LOCALZ,angle),9)
+                self.LOCALY = np.round(np.cross(self.LOCALZ , self.LOCALX),9)
                 
 
 
@@ -1102,13 +1347,13 @@ class Element():
                 if meshType == 'Quad':
                     if not bHole:
                         gmsh.option.setNumber("Mesh.Algorithm", 11)      # WITHOUT HOLE
-                        gmsh.option.setNumber("Mesh.MeshSizeMin", 1*meshSize)
+                        gmsh.option.setNumber("Mesh.MeshSizeMin", 1.05*meshSize)
                     
                     else:
                         gmsh.option.setNumber("Mesh.Algorithm", 8)      # WITH HOLE
                         # gmsh.option.setNumber("Mesh.RecombinationAlgorithm", 2)
                         gmsh.option.setNumber("Mesh.RecombineAll", 1)
-                        gmsh.option.setNumber("Mesh.MeshSizeMin", 1*meshSize)
+                        gmsh.option.setNumber("Mesh.MeshSizeMin", 1.05*meshSize)
                 else:
                     gmsh.option.setNumber("Mesh.Algorithm", 1) 
                     gmsh.option.setNumber("Mesh.MeshSizeMin", 1.5*meshSize)
@@ -1164,11 +1409,11 @@ class Element():
             return plate_obj
         
         @staticmethod
-        def loftGroups(strGroups: list, stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None,nDiv:int=1,bClose:bool=False): #CHANGE TO TUPLE
+        def loftGroups(strGroups: list, stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None,nDiv:int=1,bClose:bool=False,deg=1): #CHANGE TO TUPLE
                 # INPUTS 2 or more structure groups to create rectangular plates between the nodes | No. of nodes should be same in the Str Group
             """
             INPUTS 2 or more structure groups to create rectangular plates between the nodes  
-            No. of nodes should be same in the Str Group
+            No. of nodes should be same in the Str Groups
             """
             id_new = None
             n_groups = len(strGroups)
@@ -1177,47 +1422,44 @@ class Element():
                 return False
             plate_obj = []
             k=0
-            for ng in range(n_groups-1):
-                nID_A = nodesInGroup(strGroups[ng])   
-                nID_B = nodesInGroup(strGroups[ng+1])
-                if bClose:
-                    nID_A.append(nID_A[0])
-                    nID_B.append(nID_B[0])
+            nID_strGps = {}
 
-                max_len = max(len(nID_A),len(nID_B))
-                if max_len < 2 :
+            deg = min(deg,n_groups-1)
+
+            for i in range(n_groups):
+                __nID_A = nodesInGroup(strGroups[i])
+
+                if len(__nID_A) < 3 : 
                     if NX.SHOW_OUPTUT_IN_TERMINAL: print("⚠️ No. of nodes in Plate.loftGroups in less than 2")
-                    return False
+                    return False 
+                
+                nID_strGps[i] = __nID_A
+                if bClose: nID_strGps[i].append(__nID_A[0])
 
-                nID_A , nID_B = _longestList(nID_A , nID_B)
+            _idx_of_new_pts = []
+            for r in range(n_groups-1):
+                for q in range(nDiv-1):
+                    idx = q+1+r*nDiv
+                    _idx_of_new_pts.append(idx)
 
-                if nDiv == 1 :
-                    for i in range(max_len-1):
-                        if id is not None : id_new = id+k
-                        pt_array = [nID_A[i],nID_B[i],nID_B[i+1],nID_A[i+1]]
-                        plate_obj.append(Element.Plate(pt_array,stype,mat,sect,angle,group,id_new))
-                        k+=1
-                if nDiv > 1 :
-                    nID_dic = {}
-                    for j in range(nDiv+1):
-                        nID_dic[j] = []
-                    nID_dic[0] = nID_A
-                    nID_dic[nDiv] = nID_B
-                    for i in range(max_len):
-                        loc0= nodeByID(nID_A[i]).LOC
-                        loc1 = nodeByID(nID_B[i]).LOC
-                        int_points = np.linspace(loc0,loc1,nDiv+1)
+            _allNodeIDs = {}
 
-                        for j in range(nDiv-1):
-                            nID_dic[j+1].append(Node(int_points[j+1][0],int_points[j+1][1],int_points[j+1][2]).ID)
+            n_nodes_in_SG = len(nID_strGps[0])
+            for i in range(n_nodes_in_SG):
+                pts_at_idx_loc = [nodeByID(nID_strGps[strGID][i]).LOC for strGID in range(n_groups)]
+                _total_pts = _interpolateAlignmentBySpan(pts_at_idx_loc,nDiv,deg)
+                _allNodeIDs[i] = [Node(*_total_pts[n_indx],group=group).ID for n_indx in _idx_of_new_pts]
+                for j in range(n_groups):
+                    _allNodeIDs[i].insert(j*nDiv,nID_strGps[j][i])
                     
-                    for q in range(nDiv):
-                        for i in range(max_len-1):
-                            if id is not None : id_new = id+k
-                            pt_array = [nID_dic[q][i],nID_dic[q+1][i],nID_dic[q+1][i+1],nID_dic[q][i+1]]
-                            plate_obj.append(Element.Plate(pt_array,stype,mat,sect,angle,group,id_new))
-                            k+=1
-            return plate_obj
+
+            for s in range((n_groups-1)*nDiv):
+                for i in range(n_nodes_in_SG-1):
+                    if id is not None : id_new = id+k
+                    pt_array = [_allNodeIDs[i][s],_allNodeIDs[i][s+1],_allNodeIDs[i+1][s+1],_allNodeIDs[i+1][s] ]
+                    plate_obj.append(Element.Plate(pt_array,stype,mat,sect,angle,group,id_new))
+                    k+=1
+
         
         @staticmethod
         def extrude(inpType:_extrudeInp,input: list,dir:list,nDiv:int=1,bClose:bool=False, stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None): #CHANGE TO TUPLE
@@ -1453,15 +1695,15 @@ class Element():
         self.CENTER = np.average([_n1.LOC,_n2.LOC],0)
         self.LENGTH = _nodeDIST(_n1,_n2)
         _dirVect = np.subtract(_n2.LOC,_n1.LOC)
-        self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),4)
+        self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),9)
         _tempZ = (0.00001,0,1)
         _LOCALY = np.cross(_tempZ,self.LOCALX)
         _ROTLY = _rotatePT(_LOCALY,self.LOCALX,angle)
 
-        self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),4)
+        self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),9)
 
         _LOCALZ = np.cross(self.LOCALX, self.LOCALY)
-        self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),4)
+        self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),9)
         Element.lastLoc = (_n2.X,_n2.Y,_n2.Z)
         
         # Handle subtype-specific parameters
@@ -1529,15 +1771,15 @@ class Element():
             self.CENTER = np.average([_n1.LOC,_n2.LOC],0)
             self.LENGTH = _nodeDIST(_n1,_n2)
             _dirVect = np.subtract(_n2.LOC,_n1.LOC)
-            self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),4)
+            self.LOCALX = np.round(_dirVect/(np.linalg.norm(_dirVect)),9)
             _tempZ = (0.00001,0,1)
             _LOCALY = np.cross(_tempZ,self.LOCALX)
             _ROTLY = _rotatePT(_LOCALY,self.LOCALX,angle)
 
-            self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),4)
+            self.LOCALY = np.round(_ROTLY / np.linalg.norm(_ROTLY),9)
 
             _LOCALZ = np.cross(self.LOCALX, self.LOCALY)
-            self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),4)
+            self.LOCALZ = np.round(_LOCALZ / np.linalg.norm(_LOCALZ),9)
             Element.lastLoc = (_n2.X,_n2.Y,_n2.Z)
             
             # Handle subtype-specific parameters

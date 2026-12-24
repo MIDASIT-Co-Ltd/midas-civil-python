@@ -5,6 +5,7 @@ from ._element import elemByID
 import numpy as np
 from typing import Literal
 import numbers
+from collections import defaultdict
 
 _presDir = Literal['LX','LY','LZ','GX','GY','GZ','VECTOR']
 _beamLoadDir = Literal['LX','LY','LZ','GX','GY','GZ']
@@ -293,6 +294,7 @@ class Load:
         Example: Load_Node(101, "LC1", "Group1", FZ = 10)
         """
         data: list['Load.Nodal'] = []
+        ___maxID = defaultdict(int)
         def __init__(self, node, load_case, load_group = "", FX:float = 0, FY:float = 0, FZ:float= 0, MX:float =0, MY:float =0, MZ:float=0, id = None):
 
 
@@ -318,7 +320,11 @@ class Load:
             self.MZ = MZ
 
             if id is None:
-                self.ID = len(Load.Nodal.data) + 1
+                if isinstance(node,int):
+                    self.ID = Load.Nodal.___maxID[node]+1
+                    Load.Nodal.___maxID[node] = Load.Nodal.___maxID[node]+1
+                else:
+                    self.ID = len(Load.Nodal.data) + 1
             else:
                 self.ID = id
 
@@ -379,6 +385,8 @@ class Load:
     #19 Class to define Beam Loads:
     class Beam:
         data:list['Load.Beam'] = []
+        ___maxID = defaultdict(int)
+
         def __init__(self, element:list[int], load_case: str, load_group: str = "", value: float=0, direction:_beamLoadDir = "GZ",
              D:list = [0, 1, 0, 0], P = [0, 0, 0, 0], cmd = "BEAM", typ:_beamLoadType = "UNILOAD", use_ecc:bool = False, use_proj:bool = False,
             eccn_dir:_BeamEccnDir = "LY", eccn_type:_BeamEccnType = 1, ieccn = 0, jeccn = 0, adnl_h:bool = False, adnl_h_i = 0, adnl_h_j = 0,id = None): 
@@ -457,7 +465,11 @@ class Load:
                 self.J_H = adnl_h_j
             
             if id is None:
-                self.ID = len(Load.Beam.data) + 1
+                if isinstance(element,int):
+                    self.ID = Load.Beam.___maxID[element]+1
+                    Load.Beam.___maxID[element] = Load.Beam.___maxID[element]+1
+                else:
+                    self.ID = len(Load.Beam.data) + 1
             else:
                 self.ID = id
 
@@ -1216,6 +1228,7 @@ class Load:
         
         """
         data:list['Load.Pressure'] = []
+        ___maxID = defaultdict(int)
         def __init__(self, element:list[int], load_case:str, load_group:str = "", D:_presDir='LZ', P:list=0, VectorDir:list = [1,0,0],bProjection:bool = False,id:int = None):
 
 
@@ -1241,7 +1254,11 @@ class Load:
             else: self.bPROJ = False
 
             if id is None:
-                self.ID = len(Load.Pressure.data) + 1
+                if isinstance(element,int):
+                    self.ID = Load.Pressure.___maxID[element]+1
+                    Load.Pressure.___maxID[element] = Load.Pressure.___maxID[element]+1
+                else:
+                    self.ID = len(Load.Pressure.data) + 1
             else:
                 self.ID = id
 

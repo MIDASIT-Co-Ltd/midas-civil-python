@@ -1,13 +1,15 @@
 # from ._model import *
 # from ._mapi import *
 from __future__ import annotations
-from math import hypot,sqrt
+from math import hypot,sqrt,inf
 import numbers
 import numpy as np
 from typing import Literal
 from ._mapi import NX,MidasAPI
+from colorama import Fore,Style
 
 _falloffType = Literal['Linear','Parabolic','Smooth']
+_meshType = Literal['Quad','Tri','SS_T','SS_Q','SS_T+Q']
 
 #Function to remove duplicate set of values from 2 lists
 # def unique_lists(li1, li2):
@@ -162,6 +164,23 @@ def _calcProjVector(vector1 , pv1 , pv2):
     proj = vec1 - np.dot(vec1, n) * n
     return proj
 
+def _decodeSpan(spanData):
+    ''' spanData  = ['2@1', '4@4.25', '2@1', '12@4.25', '4', '3@1']
+    '''
+    result = []
+
+    for item in spanData:
+        if '@' in item:
+            count, value = item.split('@')
+            count = int(count)
+            value = float(value)
+
+            result.append([value]*count)
+        else:
+            result.append([float(item)])
+
+    return result
+
 
 _alignType = Literal['cubic','akima','makima','pchip']
 _interpXZ = Literal['linear','quadratic','cubic']
@@ -285,12 +304,12 @@ class utils:
             angle = np.atan(slope)
             return angle
 
-        def mesh(self,start_dist=0,end_dist=None,n_div=10,mat=1,sect=1,angle=0,group='',id=None,bLocalAxis: bool = False):
+        def mesh(self,start_dist=0,end_dist=None,n_div=10,mat=1,sect=1,angle=0,group='',id=None,bLocalAxis: bool = False,yEcc: list[float] = 0, zEcc: list[float] = 0, bAngleInEcc: bool = True):
             from ._element import Element
             if end_dist is None: end_dist = self.TOTALLENGTH
             dist_list = np.linspace(start_dist,end_dist,50)
             pts_alignment = [self.getPoint(dist) for dist in dist_list]
-            beam_elems = Element.Beam.PLine2(pts_alignment,n_div,2,False,mat,sect,angle,group,id,bLocalAxis,'L',)
+            beam_elems = Element.Beam.PLine2(pts_alignment,n_div,2,False,mat,sect,angle,group,id,bLocalAxis,'L',yEcc=yEcc,zEcc=zEcc,bAngleInEcc=bAngleInEcc)
             return beam_elems
 
         def Offset(self,yEcc=0,zEcc=0,superElev=[0]):
@@ -734,3 +753,125 @@ class utils:
 
 
         elm.ANGLE +=deg_angle
+
+
+    @staticmethod
+    def MeshArea(nodeIDs: list, meshSize:float=1.0,meshType:_meshType='Tri', innerPoints:list=None,stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None , imprintPoints=[]): #CHANGE TO TUPLE
+        # Find the 1D beam elements
+        #  nodeIDs = [1,2,3,4,5..]
+        # Find the grids
+        from ._node import nodeByID,Node
+        from ._model import Model
+        from ._element import Element
+
+        elemNIDCheck=set()
+        nodeLoc = [nodeByID(nID).LOC for nID in nodeIDs]
+
+        nodeIDs.append(nodeIDs[0])
+        for i in range(len(nodeIDs)-1):
+            elemNIDCheck.add(f"{nodeIDs[i]} > {nodeIDs[i+1]}")
+            elemNIDCheck.add(f"{nodeIDs[i+1]} > {nodeIDs[i]}")
+
+        if innerPoints: 
+            if not isinstance(innerPoints[0][0],(int,float)):
+                # bMultiHole =True
+                for i,holePTs in enumerate(innerPoints):
+                    nID_list = []
+                    for holePtLoc in holePTs:
+                        nID_list.append(Node(*holePtLoc).ID)
+                    nID_list.append(nID_list[0])
+                    for i in range(len(nID_list)-1):
+                        elemNIDCheck.add(f"{nID_list[i]} > {nID_list[i+1]}")
+                        elemNIDCheck.add(f"{nID_list[i+1]} > {nID_list[i]}")
+            else:
+                nID_list = []
+                for holePtLoc in innerPoints:
+                    nID_list.append(Node(*holePtLoc).ID)
+                nID_list.append(nID_list[0])
+                for i in range(len(nID_list)-1):
+                    elemNIDCheck.add(f"{nID_list[i]} > {nID_list[i+1]}")
+                    elemNIDCheck.add(f"{nID_list[i+1]} > {nID_list[i]}")
+
+
+
+
+        min_z = inf
+        max_z = -inf
+        min_x = inf
+        max_x = -inf
+        min_y = inf
+        max_y = -inf
+        for nID in nodeIDs:
+            nd = nodeByID(nID)
+            min_z = min(min_z,nd.Z)
+            max_z = max(max_z,nd.Z)
+            min_x = min(min_x,nd.X)
+            max_x = max(max_x,nd.X)
+            min_y = min(min_y,nd.Y)
+            max_y = max(max_y,nd.Y)
+        selectElems = Model.Select.Box((min_x,min_y,min_z),(max_x,max_y,max_z),'ELEM')
+
+
+        final_elms = []
+        for elem in selectElems:
+            str_node = f"{elem.NODE[0]} > {elem.NODE[1]}"
+            if str_node in elemNIDCheck and elem.TYPE in ('BEAM','TRUSS'):
+                final_elms.append(elem)
+        
+        for elem in final_elms:
+            Element.divide_1D(elem.ID,'M_Size',meshSize)
+
+        
+
+        Element.Plate.fromPoints(nodeLoc,meshSize,meshType,innerPoints,stype,mat,sect,angle,group,id,imprintPoints)
+
+        return True
+
+    @staticmethod
+    def changeParameters(elmIDs:list,sec:int=None , mat:int=None):
+        from ._element import elemByID
+
+        if isinstance(elmIDs,(int)):
+            elmIDs = [elmIDs]
+
+        for eID in elmIDs:
+            elmObj = elemByID(eID)
+            if sec is not None: elmObj.SECT = sec
+            if mat is not None: elmObj.MATL = mat
+
+    @staticmethod
+    def pointExtrude(location,direction,spanInfo,groupSuffix,mat=1,sec=1,angle=0):
+        span_data = _decodeSpan(spanInfo)
+
+        from ._element import Element
+        Element.lastLoc = location
+
+        output_beams = []
+
+        for i,spans in enumerate(span_data):
+            _temp_data = []
+            for span in spans:
+                _temp_data.append(Element.Beam.SDL(Element.lastLoc,direction,span,1,mat,sec,angle,[f'{groupSuffix}_{i}',groupSuffix])[0])
+
+            output_beams.append(_temp_data)
+
+        return output_beams
+
+    @staticmethod
+    def copyStrGroup(newGroupName,oldGroupName):
+        from ._group import Group
+
+        if oldGroupName in Group.Structure._names:
+            for grp in Group.Structure.Groups:
+                if oldGroupName == grp.NAME:
+                    Group.Structure(newGroupName,grp.NLIST,grp.ELIST)
+
+        else:
+            if NX.SHOW_OUPTUT_IN_TERMINAL: print(Fore.YELLOW +f'    ⚠️   Source group with name "{oldGroupName}" does not exist. \n'+Style.RESET_ALL)
+
+
+
+
+
+
+
