@@ -33,6 +33,7 @@ def dist_tol(a, b):
     Returns:
         bool: ``True`` when the distance between ``a`` and ``b`` is less than ``0.00001``.
     """
+    # print("DIST ", a.ID ,"-->", b.ID , " ---- ",hypot((a.X-b.X),(a.Y-b.Y),(a.Z-b.Z)))
     return hypot((a.X-b.X),(a.Y-b.Y),(a.Z-b.Z)) < 0.00001  #TOLERANCE BUILT IN (UNIT INDEP)
 
 def cell(point, size=1):

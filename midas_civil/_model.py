@@ -709,7 +709,7 @@ class Model:
         if location=="":
             MidasAPI("POST","/doc/SAVE",{"Argument":{}})
         else:
-            if location.endswith(('.mcb','.mcbz','.mgb','.mgbx')):
+            if location.lower().endswith(('.mcb','.mcbz','.mgb','.mgbx')):
                 MidasAPI("POST","/doc/SAVEAS",{"Argument":str(location)})#Dumy location
             else:
                 if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  File extension is missing')
@@ -718,7 +718,7 @@ class Model:
     def saveAs(location):
         """Saves the model at location provided   
          Model.saveAs("D:\\model2.mcb")"""
-        if location.endswith(('.mcb','.mcbz','.mgb','.mgbx')):
+        if location.lower().endswith(('.mcb','.mcbz','.mgb','.mgbx')):
             MidasAPI("POST","/doc/SAVEAS",{"Argument":str(location)})
         else:
             if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  File extension is missing')
@@ -726,7 +726,7 @@ class Model:
     @staticmethod
     def open(location):
         """Open MIDAS CIVIL NX model file \n Model.open("D:\\model.mcb")"""
-        if location.endswith(('.mcb','.mcbz','.mgb','.mgbx')):
+        if location.lower().endswith(('.mcb','.mcbz','.mgb','.mgbx')):
             return MidasAPI("POST","/doc/OPEN",{"Argument":str(location)})
         else:
             if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  File extension is missing')
@@ -746,7 +746,7 @@ class Model:
     @staticmethod
     def saveStageAs(stageName="",filePath=""):
         """Save Construction Stage as separate model"""
-        if filePath.endswith(('.mcb','.mcbz','.mgb','.mgbx')):
+        if filePath.lower().endswith(('.mcb','.mcbz','.mgb','.mgbx')):
             MidasAPI("POST","/doc/STAGAS",{"Argument":{"EXPORT_PATH":str(filePath), "STAGE_STEP":str(stageName)}})
         else:
             if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  File extension is missing')
@@ -780,7 +780,7 @@ class Model:
     def exportJSON(location=""):
         """Export the model data as JSON file
         Model.exportJSON('D:\\model.json')"""
-        if location.endswith('.json'):
+        if location.lower().endswith('.json'):
             MidasAPI("POST","/doc/EXPORT",{"Argument":str(location)})
         else:
             if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in exportJSON is missing file extension')
@@ -789,10 +789,10 @@ class Model:
     def exportMCT(location=""):
         """Export the model data as MCT file
         Model.exportMCT('D:\\model.mct')"""
-        if location.endswith('.mct'):
+        if location.lower().endswith(('.mct','.mgt','.mgtx')):
             MidasAPI("POST","/doc/EXPORTMXT",{"Argument":str(location)})
         else:
-            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in exportMCT is missing file extension')
+            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in exportMXT is missing file extension')
 
     @staticmethod
     def sendMCT(mctData=""):
@@ -801,22 +801,46 @@ class Model:
         MidasAPI('POST','/OPE/MXTCMDSHELL',{"Argument":mctData})
 
     @staticmethod
-    def importJSON(location=""):
-        """Import JSON data file in MIDAS CIVIL NX
-        Model.importJSON('D:\\model.json')"""
-        if location.endswith('.json'):
-            MidasAPI("POST","/doc/IMPORT",{"Argument":str(location)})
-        else:
-            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in importJSON is missing file extension')
-
-    @staticmethod
     def importMCT(location=""):
         """Import MCT data file in MIDAS CIVIL NX
         Model.importMCT('D:\\model.mct')"""
-        if location.endswith('.mct'):
+        if location.lower().endswith(('.mct','.mgt','.mgtx')):
             MidasAPI("POST","/doc/IMPORTMXT",{"Argument":str(location)})
         else:
-            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in importMCT is missing file extension')
+            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in importMXT is missing file extension')
+
+    @staticmethod
+    def exportMGT(location=""):
+        """Export the model data as MGT/MGTX file
+        Model.exportMCT('D:\\model.mgt')"""
+        if location.lower().endswith(('.mct','.mgt','.mgtx')):
+            MidasAPI("POST","/doc/EXPORTMXT",{"Argument":str(location)})
+        else:
+            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in exportMXT is missing file extension')
+
+    @staticmethod
+    def sendMGT(mgtData=""):
+        """Send MGT/MGTX data (string) to MIDAS CIVIL NX
+        mgtData is MGT commands as string input"""
+        MidasAPI('POST','/OPE/MXTCMDSHELL',{"Argument":mgtData})
+
+    @staticmethod
+    def importMGT(location=""):
+        """Import MGT/MGTX data file in MIDAS CIVIL NX
+        Model.importMCT('D:\\model.mgt')"""
+        if location.lower().endswith(('.mct','.mgt','.mgtx')):
+            MidasAPI("POST","/doc/IMPORTMXT",{"Argument":str(location)})
+        else:
+            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in importMXT is missing file extension')
+
+    @staticmethod
+    def importJSON(location=""):
+        """Import JSON data file in MIDAS CIVIL NX
+        Model.importJSON('D:\\model.json')"""
+        if location.lower().endswith('.json'):
+            MidasAPI("POST","/doc/IMPORT",{"Argument":str(location)})
+        else:
+            if NX.SHOW_OUPTUT_IN_TERMINAL: print('⚠️  Location data in importJSON is missing file extension')
 
     @staticmethod
     def get_element_connectivity():
@@ -919,6 +943,20 @@ class Model:
         except:
             if NX.SHOW_OUPTUT_IN_TERMINAL: print("   ⚠️   ERROR OCCURRED WHILE TAKING SNAPSHOT ...")
             return None
+
+    @staticmethod
+    def preview(location:str="", bOpen:bool=True, title:str=None, bLive:bool=True) -> str:
+        """Fast interactive 3D preview (three.js / WebGL) of the Python-side model in the web browser.
+        Shows nodes, line / plate / solid elements, IDs, supports, springs, links, releases, loads,
+        local axes and a tree of materials, sections, thicknesses, boundaries, loads and groups.
+
+        location : HTML file to write (default: temp folder)   bOpen : open in the browser
+        title    : page title
+        bLive    : first call opens the browser, later calls refresh the open tab (keeps the view). False = plain file
+        Returns the path of the HTML file.
+        """
+        from ._preview import preview as _preview
+        return _preview(location, bOpen, title, None, bLive)
     
 
     # @staticmethod
