@@ -252,20 +252,20 @@ class Model:
                     MidasAPI("POST","/doc/ANAL",jsBody)
         if NX.SHOW_OUPTUT_IN_TERMINAL: print(" 🔒   Model analysed. Switching to post-processing mode.")
 
-    # def analysisStatus():
-    #     respJS = MidasAPI("POST","/OPE/ANALSTATUS",{"Argument":{}})
+    def analysisStatus():
+        respJS = MidasAPI("POST","/OPE/ANALSTATUS",{"Argument":{}})
 
-    #     if 'ANAL_STATUS' in respJS:
-    #         for item in respJS['ANAL_STATUS']:
-    #             if item['STAGE'] == 'Pre-Mode':
-    #                 prog = item['PROGRESS']
-    #                 return int(prog.strip()[:-2])
-    #             elif item['STAGE'] == 'Post-Mode':
-    #                 if item['STATUS']=='Done':
-    #                     return True
-    #                 else: return False
-    #             else:
-    #                 return False
+        if 'ANAL_STATUS' in respJS:
+            for item in respJS['ANAL_STATUS']:
+                if item['STAGE'] == 'Pre-Mode':
+                    prog = item['PROGRESS']
+                    return int(prog.strip()[:-2])
+                elif item['STAGE'] == 'Post-Mode':
+                    if item['STATUS']=='Done':
+                        return True
+                    else: return False
+                else:
+                    return False
 
     # @staticmethod
     # def merge_nodes(tolerance = 0):
@@ -831,6 +831,8 @@ class Model:
     def get_node_connectivity():
         element_connectivity = Model.get_element_connectivity()
         node_connectivity = defaultdict(list)
+        for node in Node.nodes:
+            node_connectivity[node.ID] = []
 
         for element_id, nodes in element_connectivity.items():
             for node in nodes:
@@ -1068,6 +1070,25 @@ class Model:
         def Line_alongZ(point:tuple = (0,0,0), output:_SelectOutput='NODE_ID',radius:float=0.001) -> set:
             return Model.Select.__Line_along__('Z',point,output,radius)
         
+
+        @staticmethod
+        def PolyLine(points:list=[(0,0,0),(1,0,0)], bClose:bool = False, output:_SelectOutput='NODE_ID',radius:float=0.001)-> set:
+
+            if isinstance(points[0],int):   # NODE ID
+                from ._node import nodeByID
+                points = [nodeByID(nID).LOC for nID in points]
+
+
+            if bClose: points.append(points[0])
+
+
+            selected_elems = []
+            for i in range(len(points)-1):
+                selected_elems.append(Model.Select.Line(points[i],points[i+1],output,radius))
+
+            return selected_elems
+
+
 
 
         @staticmethod
@@ -1465,3 +1486,64 @@ class Model:
         else:
             if NX.SHOW_OUPTUT_IN_TERMINAL: print("No item is selected...")
             return []
+
+    class Check:
+        def __call__(self, *args, **kwds):
+            pass
+
+        @staticmethod
+        def Material():
+            matIDs_defined = set(Material.ids)
+
+            matIDs_used = set()
+            for elm in Element.elements:
+                matIDs_used.add(elm.MATL)
+
+            matIDs_undefined = matIDs_used-matIDs_defined
+            matIDs_unused = matIDs_defined-matIDs_used
+
+            detail_json = {}
+            def_msg = "All defined materials are used"
+
+            if matIDs_undefined:
+                detail_json["Un-defined Material"] = {
+                                "Material IDs" : list(matIDs_undefined)
+                                } 
+                def_msg = " Un-defined materials are assigned to elements in the Model."
+
+            if matIDs_unused:
+                detail_json["Un-used Material"] = {
+                                "Material IDs" : list(matIDs_unused)
+                                } 
+            
+                def_msg = "Some defined materials are not assigned to elements in the Model."
+
+                if matIDs_undefined:
+                    def_msg = "Un-defined materials are assigned to elements in the Model and some defined materials are not assigned to elements in the Model." 
+
+
+            if not matIDs_undefined and not matIDs_unused:
+                return {"Message" : def_msg}
+            else:
+                return {"Message" : def_msg,
+                        "Detail": detail_json ,
+                    }
+
+
+
+        @staticmethod
+        def Node():
+            free_nodes = []
+            node_connection = Model.get_node_connectivity()
+            for nID in node_connection:
+                if node_connection[nID] == []:
+                    free_nodes.append(nID)
+
+            if free_nodes == []:
+                return {"Message" : "No Free Nodes found"}
+            else:
+                return {"Message" : f"{len(free_nodes)} Free Nodes found",
+                        "Detail": {
+                            "Free Node IDs" : free_nodes
+                            }
+                    }

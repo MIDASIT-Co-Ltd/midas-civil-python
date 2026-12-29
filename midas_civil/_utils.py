@@ -754,9 +754,8 @@ class utils:
 
         elm.ANGLE +=deg_angle
 
-
     @staticmethod
-    def MeshArea(nodeIDs: list, meshSize:float=1.0,meshType:_meshType='Tri', innerPoints:list=None,stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None , imprintPoints=[]): #CHANGE TO TUPLE
+    def MeshArea(nodeIDs: list, meshSize:float=1.0,meshType:_meshType='Tri', innerPoints:list=None,stype: int = 1, mat: int = 1, sect: int = 1, angle: float = 0, group = "" , id: int = None , imprintPoints:list=[],bAutoSegment:bool=False): #CHANGE TO TUPLE
         # Find the 1D beam elements
         #  nodeIDs = [1,2,3,4,5..]
         # Find the grids
@@ -765,32 +764,69 @@ class utils:
         from ._element import Element
 
         elemNIDCheck=set()
-        nodeLoc = [nodeByID(nID).LOC for nID in nodeIDs]
 
-        nodeIDs.append(nodeIDs[0])
-        for i in range(len(nodeIDs)-1):
-            elemNIDCheck.add(f"{nodeIDs[i]} > {nodeIDs[i+1]}")
-            elemNIDCheck.add(f"{nodeIDs[i+1]} > {nodeIDs[i]}")
+        if bAutoSegment:
+            
+            nIDS_onLine = Model.Select.PolyLine(nodeIDs,True)
+            
 
-        if innerPoints: 
-            if not isinstance(innerPoints[0][0],(int,float)):
-                # bMultiHole =True
-                for i,holePTs in enumerate(innerPoints):
+            mesh_nodeIDs = []
+
+            for nIDs in nIDS_onLine:
+                for q in range(len(nIDs)-1):
+                    mesh_nodeIDs.append(nIDs[q])
+                    for i in range(len(nIDs)-1-q):
+                        elemNIDCheck.add(f"{nIDs[i]} > {nIDs[i+1+q]}")
+                        elemNIDCheck.add(f"{nIDs[i+1+q]} > {nIDs[i]}")
+
+            if innerPoints: 
+                if not isinstance(innerPoints[0][0],(int,float)):
+                    # bMultiHole =True
+                    for i,holePTs in enumerate(innerPoints):
+                        nIDS_onLine = Model.Select.PolyLine(holePTs,True)
+                        for nIDs in nIDS_onLine:
+                            for q in range(len(nIDs)-1):
+                                for i in range(len(nIDs)-1-q):
+                                    elemNIDCheck.add(f"{nIDs[i]} > {nIDs[i+1+q]}")
+                                    elemNIDCheck.add(f"{nIDs[i+1+q]} > {nIDs[i]}")
+                        
+                else:
+                    nIDS_onLine = Model.Select.PolyLine(innerPoints,True)
+                    for nIDs in nIDS_onLine:
+                        for q in range(len(nIDs)-1):
+                            for i in range(len(nIDs)-1-q):
+                                elemNIDCheck.add(f"{nIDs[i]} > {nIDs[i+1+q]}")
+                                elemNIDCheck.add(f"{nIDs[i+1+q]} > {nIDs[i]}")
+                                
+            nodeLoc = [nodeByID(nID).LOC for nID in mesh_nodeIDs]
+
+        else:
+            nodeLoc = [nodeByID(nID).LOC for nID in nodeIDs]
+
+            nodeIDs.append(nodeIDs[0])
+            for i in range(len(nodeIDs)-1):
+                elemNIDCheck.add(f"{nodeIDs[i]} > {nodeIDs[i+1]}")
+                elemNIDCheck.add(f"{nodeIDs[i+1]} > {nodeIDs[i]}")
+
+            if innerPoints: 
+                if not isinstance(innerPoints[0][0],(int,float)):
+                    # bMultiHole =True
+                    for i,holePTs in enumerate(innerPoints):
+                        nID_list = []
+                        for holePtLoc in holePTs:
+                            nID_list.append(Node(*holePtLoc).ID)
+                        nID_list.append(nID_list[0])
+                        for i in range(len(nID_list)-1):
+                            elemNIDCheck.add(f"{nID_list[i]} > {nID_list[i+1]}")
+                            elemNIDCheck.add(f"{nID_list[i+1]} > {nID_list[i]}")
+                else:
                     nID_list = []
-                    for holePtLoc in holePTs:
+                    for holePtLoc in innerPoints:
                         nID_list.append(Node(*holePtLoc).ID)
                     nID_list.append(nID_list[0])
                     for i in range(len(nID_list)-1):
                         elemNIDCheck.add(f"{nID_list[i]} > {nID_list[i+1]}")
                         elemNIDCheck.add(f"{nID_list[i+1]} > {nID_list[i]}")
-            else:
-                nID_list = []
-                for holePtLoc in innerPoints:
-                    nID_list.append(Node(*holePtLoc).ID)
-                nID_list.append(nID_list[0])
-                for i in range(len(nID_list)-1):
-                    elemNIDCheck.add(f"{nID_list[i]} > {nID_list[i+1]}")
-                    elemNIDCheck.add(f"{nID_list[i+1]} > {nID_list[i]}")
 
 
 
@@ -809,7 +845,7 @@ class utils:
             max_x = max(max_x,nd.X)
             min_y = min(min_y,nd.Y)
             max_y = max(max_y,nd.Y)
-        selectElems = Model.Select.Box((min_x,min_y,min_z),(max_x,max_y,max_z),'ELEM')
+        selectElems = Model.Select.Box((min_x,min_y,min_z),(max_x,max_y,max_z),'ELEM')      # select all elements inside the box
 
 
         final_elms = []
@@ -821,8 +857,8 @@ class utils:
         for elem in final_elms:
             Element.divide_1D(elem.ID,'M_Size',meshSize)
 
-        
 
+        
         Element.Plate.fromPoints(nodeLoc,meshSize,meshType,innerPoints,stype,mat,sect,angle,group,id,imprintPoints)
 
         return True
