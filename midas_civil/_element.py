@@ -69,7 +69,8 @@ def _createSurface(points,mSize,tagID,bDivide=True):
         end = point_tags[(i+1) % num_points]
         line_tags.append(gmsh.model.occ.addLine(start, end))
     loop = gmsh.model.occ.addCurveLoop(line_tags)
-    surface = gmsh.model.occ.addPlaneSurface([loop],tag=tagID)
+    # surface = gmsh.model.occ.addPlaneSurface([loop],tag=tagID)
+    surface = gmsh.model.occ.addSurfaceFilling(loop, tag=tagID)
     gmsh.model.occ.synchronize()
     return surface
 
